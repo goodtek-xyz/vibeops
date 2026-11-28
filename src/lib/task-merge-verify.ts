@@ -1,5 +1,5 @@
 import { mergeRequestLabel } from "./git-host.js";
-import { getMergeRequestDetails, type MergeRequestState } from "./pr-create.js";
+import { getMergeRequestDetails, type MergeRequestDetails, type MergeRequestState } from "./pr-create.js";
 import type { GitHost } from "../types/config.js";
 
 /**
@@ -15,7 +15,7 @@ export async function assertMergeRequestMerged(input: {
   host: GitHost;
   url: string;
   integrationBranch: string;
-}): Promise<{ ok: true } | { ok: false; message: string }> {
+}): Promise<{ ok: true; details: MergeRequestDetails } | { ok: false; message: string }> {
   const label = mergeRequestLabel(input.host);
   const details = await getMergeRequestDetails(input.cwd, input.host, input.url);
   if (details?.state !== "merged" || details.mergedAt === null) {
@@ -25,5 +25,5 @@ export async function assertMergeRequestMerged(input: {
       message: `${label} is ${state}, not merged into ${input.integrationBranch} (merge queue or auto-merge pending?). Wait for Merged on the host before task sync, or rerun \`vibeops task merge\`.`,
     };
   }
-  return { ok: true };
+  return { ok: true, details };
 }

@@ -4,21 +4,23 @@ import { GitConfigError, requireGitConfig } from "../lib/git-config.js";
 import { MergeConfigError, mergeGateTiming, readMergeConfig } from "../lib/merge-config.js";
 import { formatHostCliHint, formatHostCliMissingMessage } from "../lib/git-host-cli.js";
 import { detectGitHost, mergeRequestLabel } from "../lib/git-host.js";
+import { listWorktrees } from "../lib/git-worktree.js";
 import { gitRemoteUrl } from "../lib/git.js";
 import { bold, cyan, dim, log } from "../lib/logger.js";
 import { projectPaths } from "../lib/paths.js";
 import { taskNotFoundMessage } from "../lib/resolve-task.js";
 import {
-  getMergeRequestState,
+  getMergeRequestDetails,
   MergeGateError,
   mergeMergeRequest,
   probeMergeRequestCli,
   type MergeRequestMergeMethod,
 } from "../lib/pr-create.js";
+import { cleanupMergedTaskWorktree } from "../lib/task-merge-worktree.js";
 import { assertMergeRequestMerged } from "../lib/task-merge-verify.js";
 import { relPath } from "../lib/task-context.js";
 import { resolveLifecycleTarget } from "../lib/task-lifecycle-target.js";
-import { resolveOpenTaskMergeRequest } from "../lib/task-effective-status.js";
+import { resolveTaskMergeRequestLifecycle } from "../lib/task-effective-status.js";
 import { readGitContext } from "../lib/task.js";
 
 export interface TaskMergeCommandOptions {
@@ -79,7 +81,22 @@ export async function taskMergeCommand(
   const requiredChecks = mergeCfg.requiredChecks;
   const gate = { ...mergeGateTiming(mergeCfg), allowNoChecks: mergeCfg.allowNoChecks };
 
-  const target = await resolveLifecycleTarget(paths, cwd, taskRef);
+  let target = await resolveLifecycleTarget(paths, cwd, taskRef);
+  const taskFileInCheckout = target !== null;
+  if (target === null && taskRef?.trim()) {
+    // Before merge, the new TASK file may only exist in its own checkout.
+    const matches = [];
+    try {
+      for (const worktree of await listWorktrees(cwd, { nul: true })) {
+        if (!worktree.branch?.startsWith("task/") || worktree.prunable) continue;
+        const linked = await resolveLifecycleTarget(projectPaths(worktree.path), worktree.path, taskRef);
+        if (linked?.taskBranch === worktree.branch) matches.push(linked);
+      }
+    } catch {
+      // An unavailable worktree registry leaves the normal TASK lookup result.
+    }
+    if (matches.length === 1) target = matches[0]!;
+  }
   if (target === null) {
     if (taskRef?.trim()) {
       log.error(taskNotFoundMessage(taskRef));
@@ -100,11 +117,11 @@ export async function taskMergeCommand(
   }
   const resolvedMr = dryRun
     ? null
-    : await resolveOpenTaskMergeRequest(cwd, target.taskFile);
+    : await resolveTaskMergeRequestLifecycle(cwd, target.taskFile);
 
-  if (!dryRun && resolvedMr === null) {
+  if (!dryRun && !resolvedMr?.url) {
     log.error(
-      `No open MR/PR for ${ctx.taskBranch} → ${ctx.baseBranch}. Run task ship first.`,
+      `No MR/PR for ${ctx.taskBranch} → ${ctx.baseBranch}. Run task ship first.`,
     );
     process.exitCode = 1;
     return;
@@ -145,77 +162,44 @@ export async function taskMergeCommand(
       requiredChecks,
       gate,
       requireBaseInHead: {
-          remote: gitCfg.remote,
-          baseBranch: ctx.baseBranch,
-          updateBranch: mergeCfg.updateBranch,
-        },
+        remote: gitCfg.remote,
+        baseBranch: ctx.baseBranch,
+        updateBranch: mergeCfg.updateBranch,
+      },
       dryRun: true,
     });
+    log.info("would inspect the linked TASK worktree after a confirmed merge");
     log.blank();
     log.info(`Next: ${cyan("vibeops task sync")}`);
     return;
   }
 
-  const state = await getMergeRequestState(cwd, host, mergeRequestUrl);
-  if (state === "merged") {
+  const request = await getMergeRequestDetails(cwd, host, mergeRequestUrl);
+  if (request?.state === "merged") {
     log.ok(`${label} already merged.`);
-    log.blank();
-    log.info(`Next: ${cyan("vibeops task sync")}`);
-    return;
-  }
-  if (state === "open") {
-    const cliOk = await probeMergeRequestCli(host);
-    if (!cliOk) {
-      log.error(formatHostCliMissingMessage(host, `merge the ${label}`));
-      for (const line of formatHostCliHint(host, gitCfg.gitlabUrl)) {
-        log.info(dim(`  ${line}`));
-      }
-      log.info(dim("Or merge in the host UI, then task sync."));
-      process.exitCode = 1;
-      return;
-    }
-    try {
-      await mergeMergeRequest({
-        cwd,
-        host,
-        url: mergeRequestUrl,
-        method,
-        waitForCi: true,
-        requiredChecks,
-        gate,
-        requireBaseInHead: {
-          remote: gitCfg.remote,
-          baseBranch: ctx.baseBranch,
-          updateBranch: mergeCfg.updateBranch,
-        },
-      });
-      const verified = await assertMergeRequestMerged({
-        cwd,
-        host,
-        url: mergeRequestUrl,
-        integrationBranch: ctx.baseBranch,
-      });
-      if (!verified.ok) {
-        log.error(verified.message);
-        process.exitCode = 1;
-        return;
-      }
-      log.ok(`${label} merged into ${ctx.baseBranch}.`);
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      log.error(`Merge failed: ${msg}`);
-      log.info(dim(mergeFailureHint(e)));
-      process.exitCode = 1;
-      return;
-    }
-  } else if (state === "closed") {
+    await cleanupMergedTaskWorktree(cwd, ctx, request, null);
+  } else if (request?.state === "closed" || (request === null && resolvedMr?.state === "closed")) {
     log.warn(`${label} is closed but not merged — resolve manually.`);
     process.exitCode = 1;
     return;
   } else {
-    log.warn(`Could not read ${label} state — attempting merge anyway.`);
+    if (request?.state === "open") {
+      const cliOk = await probeMergeRequestCli(host);
+      if (!cliOk) {
+        log.error(formatHostCliMissingMessage(host, `merge the ${label}`));
+        for (const line of formatHostCliHint(host, gitCfg.gitlabUrl)) {
+          log.info(dim(`  ${line}`));
+        }
+        log.info(dim("Or merge in the host UI, then task sync."));
+        process.exitCode = 1;
+        return;
+      }
+    } else {
+      log.warn(`Could not read ${label} state — attempting merge anyway.`);
+    }
+
     try {
-      await mergeMergeRequest({
+      const pinnedHead = await mergeMergeRequest({
         cwd,
         host,
         url: mergeRequestUrl,
@@ -241,6 +225,7 @@ export async function taskMergeCommand(
         return;
       }
       log.ok(`${label} merged into ${ctx.baseBranch}.`);
+      await cleanupMergedTaskWorktree(cwd, ctx, verified.details, pinnedHead);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       log.error(`Merge failed: ${msg}`);
@@ -251,5 +236,7 @@ export async function taskMergeCommand(
   }
 
   log.blank();
-  log.info(`Next: ${cyan("vibeops task sync")}`);
+  log.info(taskFileInCheckout
+    ? `Next: ${cyan("vibeops task sync")}`
+    : `After updating the integration checkout, run ${cyan(`vibeops task sync ${target.taskId}`)}.`);
 }

@@ -200,13 +200,14 @@ VibeOps supports several `git worktree` checkouts of one repo working in paralle
 
 - New task branches start from `<remote>/<integration>` (`git switch -c task/NNN-slug --no-track origin/develop`).
 - The local integration branch is fast-forwarded only when safe: in the worktree that has it checked out (`merge --ff-only`), otherwise with `git fetch . refs/remotes/origin/develop:refs/heads/develop`, which git refuses for non-fast-forward updates and for a branch checked out in another worktree — then it is left alone and the log says so (update it in that worktree).
+- After a confirmed merge, `task merge TASK-NNN` can remove the linked checkout of that TASK branch when its HEAD matches the host's merged source commit. This also works after a squash merge and when retrying an already-merged request. Run from a different checkout to allow removal. The primary and invoking checkouts are kept, as are locked or active worktrees and worktrees with local changes or recovery data. The command reports the path and reason for skipping a candidate. If `lsof` is unavailable or cannot complete the check, cleanup keeps the worktree. Process checks see activity visible to `lsof` at the time of cleanup. Use `git worktree lock <path>` for an idle session that still needs its checkout.
 - `task sync` / `task del` / `task ship --new-cycle` leave the task branch by detaching at `<remote>/<integration>` when the integration branch is checked out elsewhere.
 - Governance changes set aside for a branch switch are restored by stash SHA, never by `stash pop` (the stash list is shared by all worktrees). Untracked files are not stashed.
 - Nothing is ever forced; local integration commits that are not on the remote stop `task add` / `task sync` with fix commands.
 
 ### Repository lock
 
-`task add`, `task sync`, `task del`, `task ship --new-cycle` (branch step) and `vibeops pull` take an exclusive lock, `<git-common-dir>/vibeops-task.lock` (shared by all worktrees), recording pid, host, start time, operation and directory. A second command waits, then fails with a message naming the holder.
+`task add`, `task sync`, `task del`, `task merge` (worktree cleanup), `task ship --new-cycle` (branch step) and `vibeops pull` take an exclusive lock, `<git-common-dir>/vibeops-task.lock` (shared by all worktrees), recording pid, host, start time, operation and directory. A second command waits, then fails with a message naming the holder.
 
 - The lock file is created atomically with its content (temp file + `link`), so it is never seen half-written.
 - **Stale** = holder on this host whose pid is not running, or a lock older than `staleSeconds` (any host; covers pid reuse). A start time in the future (clock skew) is respected, not stale.

@@ -140,6 +140,10 @@ export interface MergeRequestDetails {
   readonly headSha: string | null;
   /** Target branch (GitHub `baseRefName`, GitLab `target_branch`), when reported. */
   readonly baseBranch: string | null;
+  /** Source branch (GitHub `headRefName`, GitLab `source_branch`). */
+  readonly headBranch: string | null;
+  /** Reports when the request comes from another repository. */
+  readonly crossRepository: boolean | null;
 }
 
 export type { MergeRequestReadiness, PipelineStatus };
@@ -360,6 +364,9 @@ export async function readMergeRequestDetails(
       head_pipeline?: { status?: string | null } | null;
       sha?: string | null;
       target_branch?: string | null;
+      source_branch?: string | null;
+      source_project_id?: number | null;
+      target_project_id?: number | null;
     };
     if (options.strict) {
       const problems = shapeProblems(parsed as Record<string, unknown>, {
@@ -402,6 +409,10 @@ export async function readMergeRequestDetails(
       checks: null,
       headSha: parsed.sha ?? null,
       baseBranch: parsed.target_branch ?? null,
+      headBranch: parsed.source_branch ?? null,
+      crossRepository: typeof parsed.source_project_id === "number" && typeof parsed.target_project_id === "number"
+        ? parsed.source_project_id !== parsed.target_project_id
+        : null,
     };
   }
   const { stdout } = await execFileAsync(
@@ -411,7 +422,7 @@ export async function readMergeRequestDetails(
       "view",
       ref,
       "--json",
-      "state,mergedAt,mergeCommit,mergeable,headRefOid,baseRefName,statusCheckRollup",
+      "state,mergedAt,mergeCommit,mergeable,headRefOid,headRefName,baseRefName,isCrossRepository,statusCheckRollup",
     ],
     { cwd, maxBuffer: 4 * 1024 * 1024 },
   );
@@ -422,6 +433,8 @@ export async function readMergeRequestDetails(
     mergeable?: string | null;
     headRefOid?: string | null;
     baseRefName?: string | null;
+    headRefName?: string | null;
+    isCrossRepository?: boolean | null;
     statusCheckRollup?: RawRollupItem[] | null;
   };
   if (options.strict) {
@@ -459,6 +472,8 @@ export async function readMergeRequestDetails(
     checks,
     headSha: parsed.headRefOid ?? null,
     baseBranch: parsed.baseRefName ?? null,
+    headBranch: parsed.headRefName ?? null,
+    crossRepository: parsed.isCrossRepository ?? null,
   };
 }
 
@@ -883,7 +898,8 @@ export async function closeMergeRequest(opts: CloseMergeRequestOptions): Promise
   });
 }
 
-export async function mergeMergeRequest(opts: MergeMergeRequestOptions): Promise<void> {
+/** Return the pinned head when a merge was submitted. */
+export async function mergeMergeRequest(opts: MergeMergeRequestOptions): Promise<string | null> {
   const ref = prRefFromUrl(opts.url);
   const method = opts.method ?? "squash";
   const label = mergeRequestLabel(opts.host);
@@ -909,7 +925,7 @@ export async function mergeMergeRequest(opts: MergeMergeRequestOptions): Promise
     } else {
       log.info(`would gh ${gitHubMergeArgs(ref, method, "<head sha>").join(" ")}`);
     }
-    return;
+    return null;
   }
 
   const timing = { ...mergeGateTiming(MERGE_GATE_DEFAULTS), ...opts.gate };
@@ -963,7 +979,7 @@ export async function mergeMergeRequest(opts: MergeMergeRequestOptions): Promise
   };
 
   const details = await runGate();
-  if (details === null) return;
+  if (details === null) return null;
 
   if (opts.host === "gitlab") {
     try {
@@ -974,10 +990,11 @@ export async function mergeMergeRequest(opts: MergeMergeRequestOptions): Promise
       // being computed). Re-run the gate, then retry once with the same flags
       // (still `--auto-merge=false`, pinned to the re-checked SHA).
       const again = await runGate();
-      if (again === null) return;
+      if (again === null) return null;
       await execGlabMerge(opts.cwd, gitLabMergeArgs(ref, method, again.headSha!));
+      return again.headSha;
     }
-    return;
+    return details.headSha;
   }
 
   // Pinned to the commit the gate checked: a push after the gate makes GitHub refuse.
@@ -985,6 +1002,7 @@ export async function mergeMergeRequest(opts: MergeMergeRequestOptions): Promise
     cwd: opts.cwd,
     maxBuffer: 4 * 1024 * 1024,
   });
+  return details.headSha;
 }
 
 /** After update-branch (202, applied asynchronously): wait until the PR reports a new head. */
