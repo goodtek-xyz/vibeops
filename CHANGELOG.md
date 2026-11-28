@@ -4,6 +4,8 @@ All notable changes to VibeOps are documented here.
 
 ## Unreleased
 
+## 3.7.0 - 2026-11-29
+
 ### Added
 
 - **`task merge` cleans up an eligible linked TASK worktree** after GitHub or GitLab confirms the merge, including squash merges. Git removes a clean, inactive checkout without force when its HEAD matches the merged source commit. Protected checkouts are reported with their paths and reasons (TASK-074).
