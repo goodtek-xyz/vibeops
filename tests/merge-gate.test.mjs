@@ -1216,8 +1216,18 @@ test("merge verify: one read — merged PR passes, open PR is reported without p
   const verify = () =>
     assertMergeRequestMerged({ cwd: process.cwd(), host: "github", url: URL, integrationBranch: "develop" });
 
-  queueViews([ghPr([], { state: "MERGED", mergedAt: "2026-10-17T00:00:00Z" })]);
-  assert.deepEqual(await verify(), { ok: true });
+  queueViews([ghPr([], {
+    state: "MERGED",
+    mergedAt: "2026-10-17T00:00:00Z",
+    headRefName: "task/001-example",
+    baseRefName: "develop",
+    isCrossRepository: false,
+  })]);
+  const confirmed = await verify();
+  assert.equal(confirmed.ok, true);
+  assert.equal(confirmed.details.headBranch, "task/001-example");
+  assert.equal(confirmed.details.baseBranch, "develop");
+  assert.equal(confirmed.details.crossRepository, false);
   assert.equal(viewCount(), 1);
 
   writeFileSync(join(stateDir, "counter"), "0");

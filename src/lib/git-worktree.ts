@@ -30,19 +30,24 @@ export interface WorktreeEntry {
   readonly branch: string | null;
   readonly bare: boolean;
   readonly detached: boolean;
+  readonly locked: boolean;
+  readonly prunable: boolean;
 }
 
-/** Parse `git worktree list --porcelain` output. */
+/** Parse Git's porcelain worktree list, including its path-safe NUL format. */
 export function parseWorktreePorcelain(stdout: string): WorktreeEntry[] {
   const out: WorktreeEntry[] = [];
-  for (const block of stdout.split(/\n\s*\n/)) {
-    const lines = block.split("\n").filter((l) => l.length > 0);
+  const separator = stdout.includes("\0") ? "\0" : "\n";
+  for (const block of stdout.split(separator + separator)) {
+    const lines = block.split(separator).filter((l) => l.length > 0);
     if (lines.length === 0) continue;
     let path: string | null = null;
     let head: string | null = null;
     let branch: string | null = null;
     let bare = false;
     let detached = false;
+    let locked = false;
+    let prunable = false;
     for (const line of lines) {
       if (line.startsWith("worktree ")) path = line.slice("worktree ".length);
       else if (line.startsWith("HEAD ")) head = line.slice("HEAD ".length);
@@ -51,14 +56,18 @@ export function parseWorktreePorcelain(stdout: string): WorktreeEntry[] {
         branch = ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : ref;
       } else if (line === "bare") bare = true;
       else if (line === "detached") detached = true;
+      else if (line === "locked" || line.startsWith("locked ")) locked = true;
+      else if (line === "prunable" || line.startsWith("prunable ")) prunable = true;
     }
-    if (path !== null) out.push({ path, head, branch, bare, detached });
+    if (path !== null) out.push({ path, head, branch, bare, detached, locked, prunable });
   }
   return out;
 }
 
-export async function listWorktrees(cwd: string): Promise<WorktreeEntry[]> {
-  const { stdout } = await runGit(cwd, ["worktree", "list", "--porcelain"]);
+export async function listWorktrees(cwd: string, options: { nul?: boolean } = {}): Promise<WorktreeEntry[]> {
+  const args = ["worktree", "list", "--porcelain"];
+  if (options.nul) args.push("-z");
+  const { stdout } = await runGit(cwd, args);
   return parseWorktreePorcelain(stdout);
 }
 
@@ -73,7 +82,7 @@ async function canonical(p: string): Promise<string> {
 /** Absolute top-level path of the worktree containing `cwd`. */
 export async function currentWorktreeRoot(cwd: string): Promise<string> {
   const { stdout } = await runGit(cwd, ["rev-parse", "--show-toplevel"]);
-  return canonical(stdout.trim());
+  return canonical(stdout.replace(/\r?\n$/, ""));
 }
 
 /**

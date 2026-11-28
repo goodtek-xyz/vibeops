@@ -10,6 +10,7 @@
 - **3.5.1:** GitLab `task merge` strict MR check accepts `detailed_merge_status` without the deprecated `merge_status` (one of the two required; both missing fails closed) (TASK-066).
 - **3.6.0:** `init` writes an AGENTS.md "Testing and host safety" rule (tests in CI/locally only, host-control behind a test-runner guard, no test markers in prod/staging); TASK template, `task add` stub and skills reference it (TASK-069).
 - **3.6.1:** `codex-oauth` reads streamed text once (deltas, or `response.completed` only when no delta came), so `task add` / `task ship` JSON replies parse again; "LLM unavailable" warnings name a one-line cause; Codex `model_not_found` hints `VIBEOPS_CODEX_MODEL` (TASK-072).
+- **Unreleased:** `task merge` removes eligible linked TASK worktrees after a verified GitHub or GitLab merge, including squash merges. Protected worktrees are kept with a path and reason (TASK-074).
 - **CLI lifecycle:** `init` · `task add` · `task del` · **`task ship` (state-aware)** · `task merge` · `task sync` · `pull` · `task release` · **`status` (Now/Next)** · `llm`.
 - **Breaking (2.5.0):** `task reship` removed — use `task ship` / `--new-cycle`.
 - **2.5.1:** `task add` preflight + sync diagnosis + incomplete resume.
@@ -49,6 +50,7 @@
 | Init remote UX | `src/lib/git-remote.ts`, `src/lib/git-host-cli.ts` | Ask host → create/connect |
 | Status Now/Next | `src/commands/status.ts` | Human layout |
 | Worktrees / lock / TASK ids | `src/lib/git-worktree.ts`, `src/lib/task-lock.ts`, `src/lib/task-id-allocation.ts` | D-006 |
+| Post-merge worktree cleanup | `src/lib/task-merge-worktree.ts` | Exact merged head, local data and activity checks, ordinary `git worktree remove` (TASK-074) |
 | Merge gate | `src/lib/check-rollup.ts`, `src/lib/github-actions-gate.ts`, `src/lib/merge-base-freshness.ts`, `src/lib/merge-config.ts`, `src/lib/pr-create.ts` (`waitForMergeGate`) | Fail closed; rollup + GitHub Actions runs (D-007), dynamic runs ignored (D-011), latest run per check (D-016); head must contain base (D-008); `.vibeops.json` `merge` block |
 
 ## Next
