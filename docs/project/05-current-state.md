@@ -4,12 +4,13 @@
 
 ## Stage
 
-- **Package:** `@goodtek/vibeops` **3.6.1** (`codex-oauth` streamed replies parse again; "LLM unavailable" warnings name the cause).
+- **Package:** `@goodtek/vibeops` **3.7.0** prepared for release. Public npm version at release prep: **3.6.1**.
 - **3.5.0:** `init` supports self-managed GitLab — base URL default `https://gitlab.com`, set by prompt / `--gitlab-url` / `git.gitlabUrl` (D-017, TASK-063).
 - **3.5.0:** README no longer hardcodes a "current release" version (npm badge + CHANGELOG instead); release checklist notes README needs no bump (TASK-062).
 - **3.5.1:** GitLab `task merge` strict MR check accepts `detailed_merge_status` without the deprecated `merge_status` (one of the two required; both missing fails closed) (TASK-066).
 - **3.6.0:** `init` writes an AGENTS.md "Testing and host safety" rule (tests in CI/locally only, host-control behind a test-runner guard, no test markers in prod/staging); TASK template, `task add` stub and skills reference it (TASK-069).
 - **3.6.1:** `codex-oauth` reads streamed text once (deltas, or `response.completed` only when no delta came), so `task add` / `task ship` JSON replies parse again; "LLM unavailable" warnings name a one-line cause; Codex `model_not_found` hints `VIBEOPS_CODEX_MODEL` (TASK-072).
+- **3.7.0:** `task merge` removes eligible linked TASK worktrees after a verified GitHub or GitLab merge, including squash merges. Protected worktrees are kept with a path and reason (TASK-074).
 - **CLI lifecycle:** `init` · `task add` · `task del` · **`task ship` (state-aware)** · `task merge` · `task sync` · `pull` · `task release` · **`status` (Now/Next)** · `llm`.
 - **Breaking (2.5.0):** `task reship` removed — use `task ship` / `--new-cycle`.
 - **2.5.1:** `task add` preflight + sync diagnosis + incomplete resume.
@@ -49,12 +50,17 @@
 | Init remote UX | `src/lib/git-remote.ts`, `src/lib/git-host-cli.ts` | Ask host → create/connect |
 | Status Now/Next | `src/commands/status.ts` | Human layout |
 | Worktrees / lock / TASK ids | `src/lib/git-worktree.ts`, `src/lib/task-lock.ts`, `src/lib/task-id-allocation.ts` | D-006 |
+| Post-merge worktree cleanup | `src/lib/task-merge-worktree.ts` | Exact merged head, local data and activity checks, ordinary `git worktree remove` (TASK-074) |
 | Merge gate | `src/lib/check-rollup.ts`, `src/lib/github-actions-gate.ts`, `src/lib/merge-base-freshness.ts`, `src/lib/merge-config.ts`, `src/lib/pr-create.ts` (`waitForMergeGate`) | Fail closed; rollup + GitHub Actions runs (D-007), dynamic runs ignored (D-011), latest run per check (D-016); head must contain base (D-008); `.vibeops.json` `merge` block |
 
 ## Next
 
-- Consumers: `npm i -g @goodtek/vibeops@3.6.1` (or `volta install @goodtek/vibeops@3.6.1`). Repos without CI: `"merge": {"allowNoChecks": true}`.
+- Consumers: once npm lists 3.7.0, run `npm i -g @goodtek/vibeops@3.7.0` (or `volta install @goodtek/vibeops@3.7.0`). Repos without CI: `"merge": {"allowNoChecks": true}`.
 - Maintainers: TASK PRs → `develop`; release = release-prep TASK on `develop` → `vibeops task release --tag` (develop → main after its CI, then tag `vX.Y.Z` on the merge commit) → `publish.yml` publishes via npm Trusted Publishing (no token; 09-deployment.md). Manual `pnpm publish:npm` is a fallback only.
+
+## Handoff (2026-11-29)
+
+- TASK-074 merged into `develop`. TASK-075 prepares version 3.7.0. After the release-prep PR merges, publish through `vibeops task release --tag` and verify the version in the npm registry.
 
 ## Handoff (2026-11-18)
 
